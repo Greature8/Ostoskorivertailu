@@ -60,37 +60,48 @@
   }
   const toks = s => (s || '').toLowerCase().replace(/[^a-zåäö0-9]+/g, ' ').trim().split(/\s+/).filter(w => w.length >= 2);
   function triDice(a, b) {
-    if (a.length < 3 || b.length < 3) return a === b ? 1 : 0;
+    if (a.length < 4 || b.length < 4) return a === b ? 1 : 0;
     const s = new Set(); for (let i = 0; i <= a.length - 3; i++) s.add(a.slice(i, i + 3));
     let h = 0; for (let i = 0; i <= b.length - 3; i++) if (s.has(b.slice(i, i + 3))) h++;
     return (2 * h) / (s.size + b.length - 2);
+  }
+
+  function wordSim(qt, qOrig, pNorm, pTok) {
+    let best = 0;
+    pNorm.forEach((pt, j) => {
+      if (pt === qt || pTok[j] === qOrig) best = Math.max(best, 1.0);
+      else if (qt.length >= 3 && pt.endsWith(qt)) best = Math.max(best, 0.92); // esim. kevytmaito / paistijauheliha
+      else if (pt.length >= 5 && qt.startsWith(pt)) best = Math.max(best, 0.85); // kuittilyhenne esim. jauhel -> jauheliha
+      else if (qt.length >= 5 && pt.length >= 5 && triDice(qt, pt) >= 0.72) best = Math.max(best, 0.78);
+    });
+    return best;
   }
 
   function matchScore(item, p) {
     const pRaw = `${p.name} ${p.brand || ''}`.toLowerCase(), pTok = toks(pRaw), pNorm = pTok.map(normTok);
     const qTok = toks(item.name), qNorm = qTok.map(normTok).filter(t => t.length >= 2);
     const ai = Array.isArray(item.matchedProductIds) && item.matchedProductIds.includes(p.id);
-    let hits = 0, score = 0;
+
+    let hits = 0, headHit = false, score = 0;
     qNorm.forEach((qt, i) => {
-      let best = 0;
-      pNorm.forEach((pt, j) => {
-        if (pt === qt || pTok[j] === qTok[i]) best = Math.max(best, 1);
-        else if (pt.includes(qt) || qt.includes(pt)) best = Math.max(best, 0.85);
-        else if (qt.length >= 4 && pt.length >= 4 && pt.slice(0, 4) === qt.slice(0, 4)) best = Math.max(best, 0.8);
-        else { const d = triDice(qt, pt); if (d >= 0.45) best = Math.max(best, d * 0.75); }
-      });
-      if (best >= 0.65) hits++;
-      score += best;
+      const s = wordSim(qt, qTok[i], pNorm, pTok);
+      if (s >= 0.78) { hits++; if (i === qNorm.length - 1) headHit = true; }
+      score += s;
     });
-    let kwHit = false;
-    (item.searchKeywords || []).map(k => k.toLowerCase()).filter(k => k.length >= 2).forEach(kw => {
+
+    // Hakusanat saavat täsmätä vain jos kaikki hakusanan osat osuvat (ei pelkkää yleissanaa)
+    let kwFull = false;
+    (item.searchKeywords || []).map(k => k.toLowerCase()).filter(k => k.length >= 3).forEach(kw => {
       const kn = toks(kw).map(normTok);
-      if (pRaw.includes(kw)) { kwHit = true; score += 0.9; }
-      else if (kn.length && kn.every(k => pNorm.some(pt => pt.includes(k) || k.includes(pt)))) { kwHit = true; score += 0.7; }
+      if (qNorm.length <= 1 && pRaw.includes(kw)) kwFull = true;
+      else if (kn.length >= 2 && kn.every(k => pNorm.some(pt => pt === k || pt.endsWith(k)))) kwFull = true;
     });
-    const full = ai || hits >= Math.max(1, qNorm.length) || (qNorm.length >= 2 && hits >= 2) || kwHit;
-    const fuzzy = !full && (hits >= 1 || score >= 0.48);
-    return (full || fuzzy) ? { tier: full ? 1 : 2, rel: (ai ? 10 : 0) + hits * 3 + score } : null;
+
+    if (ai) return { tier: 1, reason: 'AI', rel: 20 + score };
+    if ((qNorm.length > 0 && hits >= qNorm.length) || kwFull) return { tier: 1, reason: 'Tarkka', rel: 10 + score };
+    // Läheinen osuma vain jos monisanaisen haun pääsana (viimeinen sana, esim. jauheliha) osui suoraan
+    if (qNorm.length >= 2 && headHit && hits >= 1) return { tier: 2, reason: 'Läheinen', rel: score };
+    return null;
   }
 
   function findMatches(item, prods, storeIds) {
@@ -98,7 +109,7 @@
     for (const p of prods) {
       if (storeIds && !storeIds.has(p.storeId)) continue;
       const m = matchScore(item, p);
-      if (m) out.push({ product: p, metrics: itemMetrics(item, p), matchTier: m.tier, rel: m.rel });
+      if (m) out.push({ product: p, metrics: itemMetrics(item, p), matchTier: m.tier, reason: m.reason, rel: m.rel });
     }
     return out.sort((a, b) => a.matchTier !== b.matchTier ? a.matchTier - b.matchTier : a.metrics.unitPrice - b.metrics.unitPrice);
   }
@@ -137,8 +148,7 @@
         lastErr = new Error(msg);
         if (resp.status === 503 || resp.status === 429 || /high demand/i.test(msg)) {
           if (onStatus) onStatus(`Ruuhkaa (${m}), yritetään uudelleen...`);
-          await sleep(2200);
-          continue;
+          await sleep(2200); continue;
         }
         throw lastErr;
       }
