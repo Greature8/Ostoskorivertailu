@@ -1,6 +1,6 @@
 (function () {
   const showErr = m => { const e = document.getElementById('boot-status'); if (e) { e.style.color = '#b91c1c'; e.innerText = m; } };
-  if (!window.OKV || !window.OKV.Views || typeof React === 'undefined') return showErr('Tiedosto puuttuu tai katkesi (tarkista core.js, views.js, app.js).');
+  if (!window.OKV || !window.OKV.V1 || !window.OKV.Views || typeof React === 'undefined') return showErr(`Tila: React=${typeof React!=='undefined'} core=${!!window.OKV} v1=${!!(window.OKV&&window.OKV.V1)} views=${!!(window.OKV&&window.OKV.Views)}`);
 
   const { useState, useEffect, useMemo } = React;
   const html = htm.bind(React.createElement);
@@ -67,7 +67,7 @@
       if (!listText.trim()) return; setErr(''); setInfo(''); setBusy('Gemini tulkitsee kauppalistaa...');
       try {
         const lib = products.slice(0, 250).map(p => ({ id: p.id, name: p.name, brand: p.brand || '', size: `${p.packCount > 1 ? p.packCount + 'x' : ''}${p.singleSize}${p.unit}`, storeId: p.storeId }));
-        const sys = `Pura suomenkielinen kauppalista JSON:ksi: { "items": [ { "id": "item_1", "rawText": "...", "name": "...", "quantity": 1, "unit": "kg"|"g"|"l"|"dl"|"ml"|"kpl", "searchKeywords": ["..."], "matchedProductIds": ["..."], "ambiguous": false, "clarificationQuestion": "" } ] }. Lisää searchKeywords-listaan perusmuotoja, synonyymejä ja kuittilyhenteitä.`;
+        const sys = `Pura suomenkielinen kauppalista JSON:ksi: { "items": [ { "id": "item_1", "rawText": "...", "name": "...", "quantity": 1, "unit": "kg"|"g"|"l"|"dl"|"ml"|"kpl", "searchKeywords": ["..."], "matchedProductIds": ["..."], "ambiguous": false, "clarificationQuestion": "" } ] }.`;
         const r = await callGemini({ apiKey, model, sys, parts: [{ text: `Lista:\n${listText}\n\nKirjasto:\n${JSON.stringify(lib)}` }], onStatus: setBusy });
         setParsedList(r.parsed.items || []); setOverrides({}); setInfo(`Tulkittu ${(r.parsed.items || []).length} tuotetta.`);
       } catch (e) { setErr(e.message); } finally { setBusy(''); }
@@ -91,12 +91,26 @@
         const f = files[i]; setBusy(`Luetaan ${i + 1}/${files.length}: ${f.name}...`);
         try {
           const b64 = await toB64(f), mime = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg');
-          const sys = `Lue suomalainen kuitti/ostoskorikuva. Palauta JSON: { "storeName": "...", "chain": "K-Ryhmä"|"S-Ryhmä"|"Lidl"|"Muu", "sourceType": "screenshot"|"receipt", "date": "${today()}", "items": [ { "name": "selkeä nimi suomeksi", "brand": "", "price": numero, "packCount": 1, "singleSize": numero, "unit": "kg"|"g"|"l"|"dl"|"ml"|"kpl", "isLoose": boolean, "reportedUnitPrice": null, "priceType": "normal"|"offer"|"k_plussa"|"s_bonus"|"lidl_plus" } ] }. Lue paino nimestä (esim 400g). Yhdistä alennukset ja jätä pantit/kassit pois.`;
+          const sys = `Lue suomalainen kuitti/ostoskorikuva. Palauta JSON: { "storeName": "...", "chain": "K-Ryhmä"|"S-Ryhmä"|"Lidl"|"Muu", "sourceType": "screenshot"|"receipt", "date": "${today()}", "items": [ { "name": "selkeä nimi suomeksi", "brand": "", "price": numero, "packCount": 1, "singleSize": numero, "unit": "kg"|"g"|"l"|"dl"|"ml"|"kpl", "isLoose": boolean, "reportedUnitPrice": numero_tai_null, "priceType": "normal"|"offer"|"k_plussa"|"s_bonus"|"lidl_plus" } ] }.
+TÄRKEÄÄ:
+- Poimi YHDEN myyntipakkauksen hinta ("price"), älä kertaostoksen rivisummaa! Jos kuitissa on ostettu "3 x 0,99 = 2,97" tai korissa määrä 3, palauta price: 0.99 ja packCount: 1.
+- packCount > 1 VAIN jos itse kaupan pakkaus on monipakkaus (esim. 6-pack 6x0,33 l).
+- Jos tuote on punnittu irtotuote (esim. 0,784 kg x 1,99 €/kg = 1,56), aseta isLoose: true, packCount: 1, singleSize: 1, unit: "kg", price: 1.99 (kilohinta, EI ostetun pussin hinta 1,56!) ja reportedUnitPrice: 1.99.
+- Poimi aina vertailuhinta (reportedUnitPrice €/kg, €/l tai €/kpl), jos se näkyy. Yhdistä alennukset ja jätä pantit/kassit pois.`;
           const r = await callGemini({ apiKey, model, sys, parts: [{ inlineData: { mimeType: mime, data: b64 } }, { text: `Tiedosto ${f.name}. Kaupat: ${stList.map(s => s.name).join(', ')}` }], onStatus: m => setBusy(`${i + 1}/${files.length}: ${m}`) });
           const p = r.parsed, sName = p.storeName || 'Tuntematon kauppa', ch = p.chain || chainOf(sName);
           let st = stList.find(s => s.name.toLowerCase() === sName.toLowerCase()) || (ch !== 'Muu' && (stList.find(s => s.selected && !s.isDemo && s.chain === ch) || stList.find(s => !s.isDemo && s.chain === ch)));
           if (!st) { st = { id: 'store_' + Date.now() + '_' + i, name: sName, chain: ch, distanceKm: null, selected: true }; stList.push(st); }
-          const np = (p.items || []).map((it, idx) => ({ id: `prod_${Date.now()}_${i}_${idx}`, storeId: st.id, name: it.name || 'Tuote', brand: it.brand || '', price: Number(it.price) || 0, packCount: Number(it.packCount) || 1, singleSize: Number(it.singleSize) || 1, unit: it.unit || 'kpl', isLoose: Boolean(it.isLoose), reportedUnitPrice: it.reportedUnitPrice ? Number(it.reportedUnitPrice) : null, priceType: PT[it.priceType] ? it.priceType : 'normal', priceDate: p.date || today(), sourceType: p.sourceType || (mime === 'application/pdf' ? 'receipt' : 'screenshot'), uncertain: false })).filter(x => x.price > 0);
+          const np = (p.items || []).map((it, idx) => {
+            let price = Number(it.price) || 0, packCount = Number(it.packCount) || 1, singleSize = Number(it.singleSize) || 1;
+            const unit = it.unit || 'kpl', isLoose = Boolean(it.isLoose), rep = it.reportedUnitPrice ? Number(it.reportedUnitPrice) : null;
+            if (isLoose) {
+              if (rep && rep > 0) { price = rep; singleSize = 1; }
+              else if (singleSize > 0 && singleSize !== 1) { price = Number((price / singleSize).toFixed(2)); singleSize = 1; }
+              packCount = 1;
+            }
+            return { id: `prod_${Date.now()}_${i}_${idx}`, storeId: st.id, name: it.name || 'Tuote', brand: it.brand || '', price, packCount, singleSize, unit, isLoose, reportedUnitPrice: rep, priceType: PT[it.priceType] ? it.priceType : 'normal', priceDate: p.date || today(), sourceType: p.sourceType || (mime === 'application/pdf' ? 'receipt' : 'screenshot'), uncertain: false };
+          }).filter(x => x.price > 0);
           setProducts(prev => [...np, ...prev]); added += np.length;
           if (i < files.length - 1) await sleep(600);
         } catch (ex) { setErr(`Virhe (${f.name}): ${ex.message}`); }
@@ -115,14 +129,32 @@
 
     function findGPS() {
       if (!navigator.geolocation) return setErr('Selain ei tue GPS-sijaintia.');
-      setErr(''); setBusy('Haetaan lähikauppoja GPS-sijainnilla...');
+      setErr(''); setBusy('Haetaan GPS-sijaintia...');
+      const URLS = [
+        'https://overpass.private.coffee/api/interpreter',
+        'https://z.overpass-api.de/api/interpreter',
+        'https://overpass-api.de/api/interpreter',
+        'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+      ];
       navigator.geolocation.getCurrentPosition(async pos => {
         try {
           const { latitude: lat, longitude: lon } = pos.coords, rad = Math.round((settings.radiusKm || 3) * 1000);
-          const q = `[out:json][timeout:15];(node["shop"~"supermarket|convenience"](around:${rad},${lat},${lon});way["shop"~"supermarket|convenience"](around:${rad},${lat},${lon}););out center;`;
-          const d = await (await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q) })).json();
+          const q = `[out:json][timeout:12];(node["shop"~"supermarket|convenience"](around:${rad},${lat},${lon});way["shop"~"supermarket|convenience"](around:${rad},${lat},${lon}););out center;`;
+          let d = null;
+          for (let i = 0; i < URLS.length; i++) {
+            setBusy(`Haetaan lähikauppoja (${i + 1}/${URLS.length})...`);
+            try {
+              const ac = new AbortController(), t = setTimeout(() => ac.abort(), 10000);
+              const resp = await fetch(URLS[i], { method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ac.signal });
+              clearTimeout(t);
+              if (!resp.ok) continue;
+              const j = await resp.json();
+              if (j && Array.isArray(j.elements)) { d = j; break; }
+            } catch {}
+          }
+          if (!d) throw new Error('Karttapalvelimet ovat nyt tilapäisesti ruuhkautuneet (502/timeout). Kokeile hetken päästä tai pienennä sädettä.');
           const seen = new Set(), found = [];
-          (d.elements || []).forEach(el => {
+          d.elements.forEach(el => {
             const name = el.tags?.name, lt = el.lat || el.center?.lat, ln = el.lon || el.center?.lon;
             if (!name || !lt || !ln || seen.has(name.toLowerCase())) return;
             seen.add(name.toLowerCase());
@@ -140,7 +172,7 @@
             });
             setInfo(`Löydettiin ${found.length} lähikauppaa.`);
           }
-        } catch (ex) { setErr('Kauppahaku epäonnistui: ' + ex.message); } finally { setBusy(''); }
+        } catch (ex) { setErr(ex.message); } finally { setBusy(''); }
       }, ex => { setBusy(''); setErr('GPS-virhe: ' + ex.message); }, { enableHighAccuracy: true, timeout: 12000 });
     }
 
