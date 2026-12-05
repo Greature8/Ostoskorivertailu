@@ -12,7 +12,7 @@
   <script>
     window.addEventListener('error', function (e) {
       var el = document.getElementById('boot-status');
-      if (el) { el.style.color = '#b91c1c'; el.innerText = 'Virhe: ' + (e.message || 'Tuntematon') + ' (rivi ' + e.lineno + ')'; }
+      if (el) { el.style.color = '#b91c1c'; el.innerText = 'Virhe: ' + (e.message || 'Tuntematon') + ' (' + (e.filename || '') + ':' + e.lineno + ')'; }
     });
   </script>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -28,6 +28,8 @@
   <div id="root">
     <div id="boot-status" style="padding:24px;text-align:center;color:#475569;font-size:14px;">Ladataan Ostoskorivertailua...</div>
   </div>
+  <script src="./core.js"></script>
+  <script src="./views.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
