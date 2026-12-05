@@ -25,7 +25,7 @@
         </div>
       </div>
       <div className="flex justify-between px-1"><h2 className="text-sm font-bold uppercase text-slate-500">Rivit (${parsedList.length})</h2>
-        <button onClick=${() => setParsedList(p => [...p, { id: 'i_' + Date.now(), name: 'Uusi tuote', quantity: 1, unit: 'kpl', searchKeywords: [], matchedProductIds: [] }])} className="text-xs font-semibold text-emerald-700">+ Lisää</button>
+        <button onClick=${() => setParsedList(p => [...p, { id: 'i_' + Date.now(), rawText: 'Uusi tuote', name: 'Uusi tuote', quantity: 1, unit: 'kpl', searchKeywords: [], matchedProductIds: [] }])} className="text-xs font-semibold text-emerald-700">+ Lisää</button>
       </div>
       ${parsedList.map(it => html`<div key=${it.id} className=${CARD}>
         <div className="flex justify-between gap-2">
@@ -67,8 +67,10 @@
             return html`<div key=${sid} className="bg-white/10 rounded-xl p-3">
               <div className="flex justify-between font-bold text-sm border-b border-white/20 pb-1 mb-2"><span>${st?.name}</span><span>${eur(sub)}</span></div>
               <ul className="space-y-2 text-xs">${lines.map(({ item, entry }) => html`<li key=${item.id} className="flex justify-between gap-2">
-                <div><div className="font-semibold">${entry.product.name}${entry.metrics.packsNeeded > 1 && !entry.product.isLoose ? ` (${entry.metrics.packsNeeded} kpl)` : ''}</div>
-                  <div className="text-emerald-100">${eur(entry.metrics.unitPrice)}/${entry.metrics.baseUnit}${entry.matchTier === 2 ? ' · ≈ Fuzzy' : ''}</div>
+                <div>
+                  <div className="text-[11px] text-emerald-200">Kysely: "${item.rawText || item.name}" (${item.quantity} ${item.unit})</div>
+                  <div className="font-semibold">→ ${entry.product.name}${entry.metrics.packsNeeded > 1 && !entry.product.isLoose ? ` (${entry.metrics.packsNeeded} kpl)` : ''}</div>
+                  <div className="text-emerald-100">${eur(entry.metrics.unitPrice)}/${entry.metrics.baseUnit} · [${entry.reason || 'Osuma'}]</div>
                   ${entry.metrics.isOversize && html`<div className="mt-0.5 bg-amber-300 text-amber-950 font-semibold px-1.5 py-0.5 rounded inline-block">⚠ Iso pakkaus (${entry.metrics.purchasedBaseAmount} ${entry.metrics.baseUnit})</div>`}
                 </div>
                 <div className="text-right shrink-0"><div className="font-bold">${eur(entry.metrics.packCost)}</div>
@@ -97,8 +99,9 @@
         const bSt = best ? stores.find(s => s.id === best.product.storeId) : null, qU = encodeURIComponent(item.name);
         return html`<div key=${item.id} className=${CARD}>
           <div className="flex justify-between items-start gap-2">
-            <div><h3 className="font-bold">${item.name} <span className="font-normal text-slate-500 text-sm">(${item.quantity} ${item.unit})</span></h3>
-              ${best ? html`<p className="text-xs text-emerald-700 font-semibold">Halvin: ${bSt?.name} — ${eur(best.metrics.unitPrice)}/${best.metrics.baseUnit} (${eur(best.metrics.packCost)})</p>` : html`<p className="text-xs text-rose-600 font-semibold">Hinta puuttuu</p>`}
+            <div>
+              <div className="text-[11px] text-slate-500">Kysely: "${item.rawText || item.name}" → tulkittu: <strong>${item.name} (${item.quantity} ${item.unit})</strong></div>
+              ${best ? html`<p className="text-xs text-emerald-700 font-semibold mt-0.5">→ Halvin (${bSt?.name}): ${best.product.name} · ${eur(best.metrics.unitPrice)}/${best.metrics.baseUnit} (${eur(best.metrics.packCost)})</p>` : html`<p className="text-xs text-rose-600 font-semibold mt-0.5">→ Ei osumia valituista kaupoista</p>`}
             </div>
             ${all.length > 0 && html`<button onClick=${() => setSwap({ item, storeId: null })} className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1.5 rounded-lg shrink-0">Vaihda (${all.length})</button>`}
           </div>
@@ -113,9 +116,9 @@
             const missW = e.metrics.baseUnit === 'kpl' && (item.unit === 'kg' || item.unit === 'g' || e.product.sourceType === 'receipt');
             return html`<div key=${st.id} onClick=${() => setSwap({ item, storeId: st.id })} className=${`p-2.5 rounded-xl border text-xs cursor-pointer ${isBest ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-100 bg-slate-50'} ${stale ? 'opacity-60' : ''}`}>
               <div className="flex justify-between gap-2">
-                <div><strong>${st.name}:</strong> ${e.product.name} (${e.product.packCount > 1 ? `${e.product.packCount}×` : ''}${e.product.singleSize} ${e.product.unit})
+                <div><strong>${st.name} →</strong> ${e.product.name} (${e.product.packCount > 1 ? `${e.product.packCount}×` : ''}${e.product.singleSize} ${e.product.unit})
+                  <span className="ml-1 text-[10px] bg-slate-200 text-slate-700 px-1 rounded">${e.reason || 'Osuma'}</span>
                   <${Badges} p=${e.product} staleDays=${settings.staleDays} />
-                  ${e.matchTier === 2 && html`<div className="text-[11px] text-blue-700 mt-0.5">≈ Fuzzy-osuma</div>`}
                   ${missW && html`<div className="text-[11px] text-amber-800 mt-0.5">⚠ Paino puuttuu (kpl)</div>`}
                   ${e.metrics.isOversize && html`<div className="text-[11px] text-amber-800 mt-0.5">⚠ Iso pakkaus</div>`}
                   ${e.metrics.unitPriceMismatch && html`<div className="text-[11px] text-rose-700 mt-0.5">⚠ Vertailuhinta poikkeaa</div>`}
